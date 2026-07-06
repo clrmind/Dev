@@ -95,20 +95,19 @@ const AI = (() => {
   }
 
   /* ── 3) 운행 자동 감지 ──
-   * 화면이 켜져 있는 동안 저전력 감시:
    *  - 15km/h 이상 30초 지속 → 운행 시작 콜백
-   *  - 운행 중 3km/h 미만 5분 지속 → 운행 종료 콜백  */
+   *  - 운행 중 3km/h 미만 5분 지속 → 운행 종료 콜백
+   * 네이티브 앱에서는 백그라운드에서도 동작, 브라우저에서는 화면이 켜져 있는 동안 동작 */
   const START_SPEED_KMH = 15, START_HOLD_MS = 30 * 1000;
   const STOP_SPEED_KMH = 3, STOP_HOLD_MS = 5 * 60 * 1000;
-  let detectWatch = null;
+  let detectHandle = null;
   let movingSince = null, stillSince = null;
 
   function startAutoDetect({ onDriveStart, onDriveEnd, isDriving }) {
-    if (detectWatch != null || !('geolocation' in navigator)) return;
+    if (detectHandle != null) return;
     let last = null;
-    detectWatch = navigator.geolocation.watchPosition((pos) => {
-      const p = { lat: pos.coords.latitude, lon: pos.coords.longitude, t: pos.timestamp };
-      let speed = pos.coords.speed != null && pos.coords.speed >= 0 ? pos.coords.speed * 3.6 : null;
+    detectHandle = Geo.watch((p) => {
+      let speed = p.speedMps != null ? p.speedMps * 3.6 : null;
       if (speed == null && last) {
         const dt = (p.t - last.t) / 1000;
         if (dt > 0) speed = Geo.distM(last, p) / dt * 3.6;
@@ -129,11 +128,11 @@ const AI = (() => {
           if (p.t - stillSince >= STOP_HOLD_MS) { stillSince = null; onDriveEnd(); }
         } else stillSince = null;
       }
-    }, () => {}, { enableHighAccuracy: false, maximumAge: 10000, timeout: 30000 });
+    }, () => {}, { background: false });
   }
 
   function stopAutoDetect() {
-    if (detectWatch != null) { navigator.geolocation.clearWatch(detectWatch); detectWatch = null; }
+    if (detectHandle != null) { Geo.clearWatch(detectHandle); detectHandle = null; }
     movingSince = stillSince = null;
   }
 

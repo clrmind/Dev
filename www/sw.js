@@ -1,5 +1,5 @@
 /* 서비스워커 — 앱 셸 캐싱으로 오프라인에서도 기록 가능 */
-const CACHE = 'vehicle-log-v1';
+const CACHE = 'vehicle-log-v2';
 const SHELL = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const SHELL = [
   './js/db.js',
   './js/geo.js',
   './js/ai.js',
+  './js/report.js',
   './js/export.js',
   './js/app.js',
   './manifest.webmanifest',

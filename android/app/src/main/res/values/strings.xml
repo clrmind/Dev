@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">AI 차량운행일지</string>
+    <string name="title_activity_main">AI 차량운행일지</string>
+    <string name="package_name">com.clrmind.vehiclelog</string>
+    <string name="custom_url_scheme">com.clrmind.vehiclelog</string>
+</resources>

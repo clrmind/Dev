@@ -1,0 +1,13 @@
+{
+  "appId": "com.clrmind.vehiclelog",
+  "appName": "AI 차량운행일지",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": false
+    }
+  }
+}

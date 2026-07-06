@@ -1,24 +1,32 @@
 # 🚗 AI 차량운행일지
 
-법인(업무용) 차량을 위한 **AI 자동 차량운행일지** 웹앱(PWA)입니다.
+법인(업무용) 차량을 위한 **AI 자동 차량운행일지** 앱입니다.
 스마트폰 GPS로 운행을 기록하고, 출발지·도착지·주행거리를 날짜별로 정리하며,
 **국세청 업무용승용차 운행기록부(별지 제29호 서식)** 형식으로 바로 내보낼 수 있습니다.
 
-별도 앱 설치나 서버 없이 브라우저에서 동작하며, 모든 데이터는 사용자 기기에만 저장됩니다.
+**Capacitor 네이티브 앱(Android/iOS)** 과 **PWA(브라우저)** 두 가지 형태를 하나의 코드로 지원합니다.
+네이티브 앱에서는 화면이 꺼지거나 앱이 백그라운드에 있어도 GPS 추적이 계속됩니다.
+모든 운행 데이터는 사용자 기기에만 저장됩니다.
 
 ## 주요 기능
 
 ### 📍 GPS 운행 기록
 - 운행 시작/종료 버튼 한 번으로 GPS 경로 추적
+- **네이티브 앱: 백그라운드 추적** (`@capacitor-community/background-geolocation`) — 화면이 꺼져도 기록 유지
 - Haversine 기반 주행거리 자동 계산 (GPS 튐·잡음 필터링)
 - 좌표 → 주소 자동 변환 (Kakao API 또는 OpenStreetMap, 오프라인 시 좌표 저장 후 보완 가능)
-- 운행 중 새로고침/앱 재시작 시 자동 이어서 기록
+- 운행 중 앱 재시작 시 자동 이어서 기록
 
-### 🤖 AI 자동화 (온디바이스)
+### 🤖 AI 자동화
 - **운행 자동 감지**: 15km/h 이상 주행이 감지되면 자동 시작, 5분 정차 시 자동 종료
 - **자주 가는 장소 학습**: 반경 250m 클러스터링으로 방문 장소 자동 등록, 이름/종류(집·회사·거래처) 지정 가능
 - **운행 목적 자동 분류**: 장소 라벨 + 요일/시간대 + 과거 기록 패턴을 학습해
   출·퇴근용 / 일반업무용 / 비업무용을 자동 제안 (사용자가 확정하면 다음부터 더 정확해짐)
+- **월간 리포트 자연어 요약**: 통계 탭에서 한 달 운행을 자연어 리포트로 생성
+  - 설정에서 **Claude API 키**(선택)를 입력하면 Claude(`claude-opus-4-8`)가
+    업무사용비율의 세무 시사점, 운행 패턴 분석, 개선 제안까지 담은 리포트를 작성
+  - 키가 없거나 오프라인이면 로컬 규칙 기반 요약으로 자동 대체 — 리포트는 항상 생성됨
+  - API 키는 기기(IndexedDB)에만 저장되고, 리포트 생성 시 개별 주소가 아닌 집계 통계만 전송
 
 ### 📄 법인 세무 대응
 - 국세청 **업무용승용차 운행기록부(별지 제29호 서식)** 항목 그대로 CSV(Excel) 내보내기
@@ -30,56 +38,78 @@
 - 날짜별 운행 일지 (월 단위 조회, 차량별 필터)
 - 월간 통계 대시보드 (건수, 총 주행, 목적별 거리)
 - 다중 차량·운전자(부서 포함) 관리
-- 수동 기록 추가/수정/삭제
-- JSON 전체 백업/복원
-- PWA: 홈 화면에 설치, 앱 셸 오프라인 캐싱
+- 수동 기록 추가/수정/삭제, JSON 전체 백업/복원
 
-## 사용 방법
+## 프로젝트 구조
 
-1. HTTPS 환경에 정적 배포 (GitHub Pages, Netlify 등 — GPS는 HTTPS에서만 동작)
-2. 스마트폰 브라우저로 접속 → 위치 권한 허용 → "홈 화면에 추가"로 설치
-3. **설정 탭**에서 회사명, 차량(차종·등록번호·현재 계기판 거리), 운전자(성명·부서) 등록
-4. 운행 시 **운행 시작** 버튼을 누르거나 **AI 자동 감지**를 켜두기
-5. 운행이 쌓이면 설정 탭에서 자주 가는 장소에 이름(집/회사/거래처)을 붙여 AI 분류 정확도 향상
-6. 월말에 **통계 탭 → 국세청 운행기록부 내보내기**로 CSV 다운로드
+```
+www/                    웹 앱 본체 (Capacitor webDir이자 PWA 배포 루트)
+  index.html            앱 화면 (운행/일지/통계/설정 4개 탭)
+  css/style.css         모바일 우선 스타일 (다크모드 지원)
+  js/db.js              IndexedDB 저장소
+  js/geo.js             GPS 추적 (네이티브/웹 자동 전환)·거리 계산·역지오코딩
+  js/ai.js              장소 학습·목적 자동 분류·운행 자동 감지
+  js/report.js          월간 리포트 (Claude API / 로컬 요약)
+  js/export.js          국세청 서식 CSV / JSON 백업
+  js/app.js             메인 앱 로직
+  sw.js                 서비스워커 (PWA 오프라인 캐싱)
+android/                Android 네이티브 프로젝트 (Capacitor 생성)
+capacitor.config.json   Capacitor 설정 (appId: com.clrmind.vehiclelog)
+```
 
-### 로컬에서 실행해 보기
+## 네이티브 앱 빌드 (Android)
+
+사전 준비: Node.js, Android Studio(또는 Android SDK + JDK 17)
 
 ```bash
-npx serve .          # 또는 python3 -m http.server 8000
+npm install          # Capacitor + 플러그인 설치
+npx cap sync         # www/ 변경사항을 네이티브 프로젝트에 반영
+npx cap open android # Android Studio에서 열기 → 실행/빌드
+# 또는 CLI 빌드:
+cd android && ./gradlew assembleDebug
+# → android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`localhost`는 HTTPS 없이도 GPS 권한이 허용됩니다.
+첫 실행 시 위치 권한 요청에서 **"항상 허용"** 을 선택해야 백그라운드 추적이 동작합니다.
+(AndroidManifest에 `ACCESS_BACKGROUND_LOCATION`, `FOREGROUND_SERVICE_LOCATION` 권한 구성 완료)
 
-### Kakao 주소 변환 (선택)
+### iOS
 
-기본은 OpenStreetMap Nominatim을 사용합니다. 더 정확한 한국 도로명주소를 원하면
-[Kakao Developers](https://developers.kakao.com)에서 REST API 키를 발급받아
-설정 탭에 입력하세요.
+macOS + Xcode 환경에서:
 
-## 기술 구성
-
-- 순수 HTML/CSS/JavaScript — 빌드 도구·프레임워크·서버 불필요
-- IndexedDB 로컬 저장 (기기 밖으로 데이터가 나가지 않음)
-- Geolocation API (`watchPosition`) + Haversine 거리 계산
-- Service Worker 앱 셸 캐싱 (PWA)
-
-```
-index.html            앱 화면 (운행/일지/통계/설정 4개 탭)
-css/style.css         모바일 우선 스타일 (다크모드 지원)
-js/db.js              IndexedDB 저장소
-js/geo.js             GPS 추적·거리 계산·역지오코딩
-js/ai.js              장소 학습·목적 자동 분류·운행 자동 감지
-js/export.js          국세청 서식 CSV / JSON 백업
-js/app.js             메인 앱 로직
-sw.js                 서비스워커
-manifest.webmanifest  PWA 매니페스트
+```bash
+npm install @capacitor/ios
+npx cap add ios
+npx cap open ios
 ```
 
-## 알려진 제한 / 로드맵
+Info.plist에 `NSLocationAlwaysAndWhenInUseUsageDescription`,
+`NSLocationWhenInUseUsageDescription` 설명 문구와
+`UIBackgroundModes: location`을 추가하세요 (배경 위치 플러그인 요구사항).
 
-- 모바일 브라우저 특성상 **화면이 꺼지면 GPS 추적이 중단**될 수 있습니다.
-  운행 중에는 화면을 켜두거나(내비게이션처럼 거치) 자동 감지를 활용하세요.
-  → 완전한 백그라운드 추적이 필요하면 이 코드를 기반으로 React Native/Capacitor 네이티브 앱 전환 가능
-- 지도 위 경로 표시(경로 데이터는 이미 저장 중), 팀 공유/서버 동기화, Claude API 연동
-  (운행 메모 자동 요약, 월간 리포트 자연어 생성)은 다음 단계 후보입니다.
+## 웹(PWA)으로 사용하기
+
+같은 코드가 브라우저에서도 그대로 동작합니다 (백그라운드 추적만 제한).
+
+```bash
+npx serve www        # 또는 python3 -m http.server -d www 8000
+```
+
+HTTPS 정적 호스팅(GitHub Pages, Netlify 등)에 `www/` 폴더를 배포하면
+스마트폰에서 접속해 "홈 화면에 추가"로 설치할 수 있습니다.
+
+## API 키 (모두 선택 사항)
+
+| 키 | 용도 | 미입력 시 |
+|---|---|---|
+| Kakao REST API 키 | 정확한 한국 도로명주소 변환 | OpenStreetMap 사용 |
+| Claude API 키 | AI 월간 리포트 (세무 시사점·패턴 분석) | 로컬 규칙 기반 요약 |
+
+설정 탭에서 입력하며, 기기에만 저장됩니다.
+Claude API 키는 [Claude Console](https://platform.claude.com)에서 발급받을 수 있습니다.
+
+## 다음 단계 후보
+
+- 지도 위 경로 표시 (경로 데이터는 이미 저장 중)
+- 팀 공유 / 서버 동기화 (현재는 기기별 독립 저장)
+- 운행 메모 음성 입력, 주유/정비 비용 기록

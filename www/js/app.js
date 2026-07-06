@@ -313,6 +313,37 @@
       await Exporter.exportJson();
       toast('백업 파일을 다운로드했습니다.');
     });
+    bindReport();
+  }
+
+  /* ═══════════ AI 월간 리포트 ═══════════ */
+  function bindReport() {
+    $('#btn-report').addEventListener('click', async () => {
+      const [y, m] = statsMonth.split('-').map(Number);
+      $('#report-title').textContent = `${y}년 ${m}월 운행 리포트`;
+      $('#report-text').textContent = '';
+      $('#report-status').textContent = '리포트를 생성하고 있습니다…';
+      $('#report-modal').classList.remove('hidden');
+
+      // 리포트는 항상 전체 차량 기준 (통계 탭 필터와 무관)
+      const trips = await DB.tripsBetween(`${statsMonth}-01`, `${statsMonth}-31`);
+      const result = await Report.generate(statsMonth, trips, vehicles, drivers);
+      $('#report-text').textContent = result.text;
+      $('#report-status').textContent =
+        result.source === 'claude' ? 'Claude AI가 작성한 리포트입니다.'
+        : result.error ? `AI 리포트 생성 실패(${result.error}) — 기본 요약으로 대체했습니다.`
+        : 'Claude API 키를 설정하면 세무 시사점이 포함된 AI 리포트를 받을 수 있습니다.';
+    });
+    $('#report-close').addEventListener('click', () => $('#report-modal').classList.add('hidden'));
+    $('#report-modal').addEventListener('click', (e) => {
+      if (e.target.id === 'report-modal') $('#report-modal').classList.add('hidden');
+    });
+    $('#report-copy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText($('#report-text').textContent);
+        toast('리포트를 복사했습니다.');
+      } catch (e) { toast('복사에 실패했습니다.'); }
+    });
   }
 
   async function statsData() {
@@ -366,6 +397,7 @@
     $('#btn-save-settings').addEventListener('click', async () => {
       await DB.setSetting('company', $('#set-company').value.trim());
       await DB.setSetting('kakaoKey', $('#set-kakao').value.trim());
+      await DB.setSetting('claudeKey', $('#set-claude').value.trim());
       toast('설정을 저장했습니다.');
     });
     $('#btn-import-json').addEventListener('click', () => $('#import-file').click());
@@ -388,6 +420,7 @@
   async function renderSettings() {
     $('#set-company').value = await DB.getSetting('company', '');
     $('#set-kakao').value = await DB.getSetting('kakaoKey', '');
+    $('#set-claude').value = await DB.getSetting('claudeKey', '');
 
     $('#vehicle-list').innerHTML = vehicles.map(v => `
       <div class="m-item">

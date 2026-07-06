@@ -194,3 +194,18 @@ button { font-family: inherit; cursor: pointer; border: none; border-radius: 10p
   padding: 10px 18px; border-radius: 999px; font-size: 0.85rem;
   max-width: 90%; text-align: center;
 }
+
+/* ═══════════ 월간 리포트 ═══════════ */
+.report-text {
+  font-family: inherit;
+  font-size: 0.9rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 14px;
+  min-height: 120px;
+  max-height: 55vh;
+  overflow-y: auto;
+}

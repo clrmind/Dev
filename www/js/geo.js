@@ -1,10 +1,18 @@
 /* ═══════════════════════════════════════════════
  * geo.js — GPS 추적 · 거리 계산 · 역지오코딩
+ *
+ * 플랫폼 자동 감지:
+ *  - Capacitor 네이티브 앱: @capacitor-community/background-geolocation
+ *    → 화면이 꺼지거나 앱이 백그라운드여도 추적 유지
+ *  - 브라우저(PWA): Web Geolocation API
  * ═══════════════════════════════════════════════ */
 const Geo = (() => {
   const MAX_ACCURACY_M = 60;      // 이보다 부정확한 위치는 버림
   const MAX_SPEED_KMH = 200;      // 순간이동(GPS 튐) 필터
   const MIN_SEGMENT_M = 5;        // 정지 상태 잡음 필터
+
+  const isNative = () => window.Capacitor?.isNativePlatform?.() === true;
+  const bgGeo = () => window.Capacitor.registerPlugin('BackgroundGeolocation');
 
   /** Haversine 거리 (미터) */
   function distM(a, b) {
@@ -16,39 +24,90 @@ const Geo = (() => {
     return 2 * R * Math.asin(Math.sqrt(s));
   }
 
+  /* ── 플랫폼 공통 위치 감시 ──
+   * cb({lat, lon, accuracy, speedMps|null, t}) 형태로 정규화해 전달.
+   * 반환된 핸들을 clearWatch()에 넘겨 중지. */
+  function watch(cb, onError, { background = false } = {}) {
+    if (isNative()) {
+      const plugin = bgGeo();
+      const handle = { native: plugin, id: null, stopped: false };
+      plugin.addWatcher({
+        backgroundTitle: 'AI 차량운행일지',
+        backgroundMessage: background
+          ? '운행 경로를 기록하고 있습니다.'
+          : '주행 시작을 감지하고 있습니다.',
+        requestPermissions: true,
+        stale: false,
+        distanceFilter: 0,
+      }, (location, error) => {
+        if (error) { onError && onError(error); return; }
+        if (!location) return;
+        cb({
+          lat: location.latitude, lon: location.longitude,
+          accuracy: location.accuracy ?? 0,
+          speedMps: (location.speed != null && location.speed >= 0) ? location.speed : null,
+          t: location.time || Date.now(),
+        });
+      }).then(id => {
+        handle.id = id;
+        if (handle.stopped) plugin.removeWatcher({ id }); // watch 직후 바로 중지된 경우
+      }).catch(e => onError && onError(e));
+      return handle;
+    }
+    if (!('geolocation' in navigator)) {
+      onError && onError(new Error('이 기기는 GPS를 지원하지 않습니다.'));
+      return null;
+    }
+    const webId = navigator.geolocation.watchPosition((pos) => {
+      cb({
+        lat: pos.coords.latitude, lon: pos.coords.longitude,
+        accuracy: pos.coords.accuracy,
+        speedMps: (pos.coords.speed != null && pos.coords.speed >= 0) ? pos.coords.speed : null,
+        t: pos.timestamp,
+      });
+    }, onError, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+    return { webId };
+  }
+
+  function clearWatch(handle) {
+    if (!handle) return;
+    if (handle.webId != null) { navigator.geolocation.clearWatch(handle.webId); return; }
+    handle.stopped = true;
+    if (handle.id != null) handle.native.removeWatcher({ id: handle.id }).catch(() => {});
+  }
+
   /* ── 운행 추적기 ── */
-  let watchId = null;
-  let track = null; // { points:[{lat,lon,t}], distanceM, lastSpeedKmh }
+  let trackHandle = null;
+  let track = null; // { points:[{lat,lon,t}], distanceM }
 
   function startTracking(onUpdate, onError) {
-    if (!('geolocation' in navigator)) { onError(new Error('이 기기는 GPS를 지원하지 않습니다.')); return; }
-    track = { points: [], distanceM: 0, lastSpeedKmh: 0 };
-    watchId = navigator.geolocation.watchPosition((pos) => {
-      const { latitude: lat, longitude: lon, accuracy, speed } = pos.coords;
-      if (accuracy > MAX_ACCURACY_M) return;
-      const p = { lat, lon, t: pos.timestamp };
+    track = { points: [], distanceM: 0 };
+    trackHandle = watch((p) => {
+      if (p.accuracy > MAX_ACCURACY_M) return;
+      const point = { lat: p.lat, lon: p.lon, t: p.t };
       const prev = track.points[track.points.length - 1];
+      let speedKmh = p.speedMps != null ? p.speedMps * 3.6 : 0;
       if (prev) {
-        const d = distM(prev, p);
-        const dtH = (p.t - prev.t) / 3600000;
+        const d = distM(prev, point);
+        const dtH = (point.t - prev.t) / 3600000;
         const segSpeed = dtH > 0 ? (d / 1000) / dtH : 0;
         if (segSpeed > MAX_SPEED_KMH) return;           // GPS 튐 제거
         if (d >= MIN_SEGMENT_M) track.distanceM += d;   // 잡음 제거
+        if (p.speedMps == null) speedKmh = Math.min(segSpeed, MAX_SPEED_KMH);
       }
-      track.lastSpeedKmh = speed != null && speed >= 0 ? speed * 3.6 :
-        (prev ? Math.min(distM(prev, p) / Math.max((p.t - prev.t) / 1000, 1) * 3.6, MAX_SPEED_KMH) : 0);
-      track.points.push(p);
+      track.points.push(point);
       onUpdate({
-        lat, lon,
+        lat: p.lat, lon: p.lon,
         distanceKm: track.distanceM / 1000,
-        speedKmh: track.lastSpeedKmh,
+        speedKmh,
         pointCount: track.points.length,
       });
-    }, onError, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+    }, onError, { background: true });
   }
 
   function stopTracking() {
-    if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+    clearWatch(trackHandle);
+    trackHandle = null;
     const result = track;
     track = null;
     if (!result || result.points.length === 0) return null;
@@ -61,7 +120,7 @@ const Geo = (() => {
     };
   }
 
-  function isTracking() { return watchId != null; }
+  function isTracking() { return trackHandle != null; }
 
   function simplify(points, maxN) {
     if (points.length <= maxN) return points;
@@ -74,6 +133,11 @@ const Geo = (() => {
 
   /** 현재 위치 1회 조회 */
   function currentPosition() {
+    if (isNative() && window.Capacitor.Plugins?.Geolocation) {
+      return window.Capacitor.Plugins.Geolocation
+        .getCurrentPosition({ enableHighAccuracy: true, timeout: 15000 })
+        .then(p => ({ lat: p.coords.latitude, lon: p.coords.longitude }));
+    }
     return new Promise((resolve, reject) => {
       navigator.geolocation.getCurrentPosition(
         p => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
@@ -112,5 +176,5 @@ const Geo = (() => {
     return `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
   }
 
-  return { distM, startTracking, stopTracking, isTracking, currentPosition, reverseGeocode };
+  return { distM, watch, clearWatch, isNative, startTracking, stopTracking, isTracking, currentPosition, reverseGeocode };
 })();

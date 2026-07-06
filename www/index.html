@@ -101,6 +101,11 @@
       </div>
     </div>
     <div class="card">
+      <h2>🤖 AI 월간 리포트</h2>
+      <p class="muted">이번 달 운행을 자연어로 요약합니다. 설정에서 Claude API 키를 입력하면 세무 시사점까지 담긴 AI 리포트를 받을 수 있습니다.</p>
+      <button id="btn-report" class="btn-primary">월간 리포트 생성</button>
+    </div>
+    <div class="card">
       <h2>내보내기</h2>
       <button id="btn-export-nts" class="btn-outline">📄 국세청 운행기록부 (CSV/Excel)</button>
       <button id="btn-export-json" class="btn-outline">💾 전체 데이터 백업 (JSON)</button>
@@ -131,6 +136,9 @@
       </label>
       <label>Kakao REST API 키 (선택 — 정확한 한국 주소 변환)
         <input type="text" id="set-kakao" placeholder="미입력 시 OpenStreetMap 사용">
+      </label>
+      <label>Claude API 키 (선택 — AI 월간 리포트)
+        <input type="password" id="set-claude" placeholder="sk-ant-... (미입력 시 기본 요약 사용)">
       </label>
       <button id="btn-save-settings" class="btn-primary">설정 저장</button>
     </div>
@@ -188,11 +196,25 @@
   </div>
 </div>
 
+<!-- 월간 리포트 모달 -->
+<div id="report-modal" class="modal hidden">
+  <div class="modal-body">
+    <h2 id="report-title">월간 리포트</h2>
+    <p id="report-status" class="muted"></p>
+    <pre id="report-text" class="report-text"></pre>
+    <div class="modal-actions">
+      <button type="button" id="report-copy" class="btn-outline">복사</button>
+      <button type="button" id="report-close" class="btn-primary">닫기</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast hidden"></div>
 
 <script src="js/db.js"></script>
 <script src="js/geo.js"></script>
 <script src="js/ai.js"></script>
+<script src="js/report.js"></script>
 <script src="js/export.js"></script>
 <script src="js/app.js"></script>
 </body>
