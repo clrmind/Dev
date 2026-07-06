@@ -1,0 +1,16 @@
+{
+  "name": "AI 차량운행일지",
+  "short_name": "운행일지",
+  "description": "법인 차량용 AI 자동 운행일지 — GPS 추적, 국세청 운행기록부 내보내기",
+  "lang": "ko",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f1f5f9",
+  "theme_color": "#1a56db",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icons/icon.svg", "sizes": "192x192", "type": "image/svg+xml" },
+    { "src": "icons/icon.svg", "sizes": "512x512", "type": "image/svg+xml" }
+  ]
+}

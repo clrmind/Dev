@@ -1,0 +1,196 @@
+/* ═══════════ 기본 ═══════════ */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+:root {
+  --primary: #1a56db;
+  --primary-dark: #1544ad;
+  --green: #059669;
+  --red: #dc2626;
+  --amber: #d97706;
+  --bg: #f1f5f9;
+  --card: #ffffff;
+  --text: #0f172a;
+  --muted: #64748b;
+  --border: #e2e8f0;
+  --radius: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f172a;
+    --card: #1e293b;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --border: #334155;
+  }
+}
+html { font-size: 16px; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  padding-bottom: calc(64px + env(safe-area-inset-bottom));
+  -webkit-tap-highlight-color: transparent;
+}
+.hidden { display: none !important; }
+.muted { color: var(--muted); font-size: 0.85rem; }
+.center { text-align: center; }
+
+/* ═══════════ 헤더 ═══════════ */
+.app-header {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+  background: var(--primary); color: #fff;
+}
+.app-header h1 { font-size: 1.1rem; font-weight: 700; }
+.gps-status {
+  font-size: 0.7rem; font-weight: 700; padding: 3px 8px;
+  border-radius: 999px; background: rgba(255,255,255,0.25);
+}
+.gps-status.on { background: var(--green); }
+.gps-status.err { background: var(--red); }
+
+/* ═══════════ 레이아웃 ═══════════ */
+main { max-width: 640px; margin: 0 auto; padding: 12px; }
+.tab { display: none; }
+.tab.active { display: block; }
+.card {
+  background: var(--card); border-radius: var(--radius);
+  padding: 16px; margin-bottom: 12px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+}
+.card h2 { font-size: 0.95rem; margin-bottom: 10px; }
+.row { display: flex; gap: 10px; }
+.row > label { flex: 1; }
+label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 8px; }
+input, select {
+  display: block; width: 100%; margin-top: 4px;
+  padding: 10px 12px; font-size: 1rem;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--card); color: var(--text);
+}
+
+/* ═══════════ 버튼 ═══════════ */
+button { font-family: inherit; cursor: pointer; border: none; border-radius: 10px; }
+.btn-big {
+  width: 100%; padding: 22px; font-size: 1.3rem; font-weight: 700;
+  color: #fff; border-radius: var(--radius);
+}
+.btn-start { background: var(--green); }
+.btn-stop { background: var(--red); }
+.btn-primary { background: var(--primary); color: #fff; padding: 12px 18px; font-size: 0.95rem; font-weight: 600; width: 100%; }
+.btn-outline {
+  background: transparent; border: 1.5px solid var(--primary); color: var(--primary);
+  padding: 11px 16px; font-size: 0.9rem; font-weight: 600; width: 100%; margin-top: 8px;
+}
+.btn-danger { background: var(--red); color: #fff; padding: 12px 18px; font-size: 0.95rem; }
+.btn-icon { background: transparent; color: var(--text); font-size: 1.1rem; padding: 8px 14px; }
+.btn-small { font-size: 0.75rem; padding: 6px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--border); }
+
+/* ═══════════ 운행 패널 ═══════════ */
+.drive-panel { text-align: center; }
+.toggle-row {
+  display: flex; align-items: center; gap: 8px; margin-top: 14px;
+  font-size: 0.85rem; color: var(--text); text-align: left;
+}
+.toggle-row input { width: auto; margin: 0; }
+.live-stats { display: flex; justify-content: space-around; margin-bottom: 16px; }
+.stat span { font-size: 1.7rem; font-weight: 800; display: block; font-variant-numeric: tabular-nums; }
+.stat label { font-size: 0.72rem; margin: 2px 0 0; }
+#live-origin { margin-bottom: 14px; }
+
+/* ═══════════ 운행 목록 ═══════════ */
+.trip-list .trip, .day-group .trip {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 4px; border-bottom: 1px solid var(--border);
+}
+.trip:last-child { border-bottom: none; }
+.trip .t-time { font-size: 0.78rem; color: var(--muted); min-width: 44px; font-variant-numeric: tabular-nums; }
+.trip .t-route { flex: 1; min-width: 0; }
+.trip .t-route .t-path {
+  font-size: 0.88rem; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.trip .t-route .t-note { font-size: 0.75rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trip .t-dist { font-weight: 700; font-size: 0.9rem; white-space: nowrap; }
+.badge {
+  font-size: 0.68rem; font-weight: 700; padding: 3px 8px; border-radius: 999px; white-space: nowrap;
+}
+.badge.business { background: #dbeafe; color: #1e40af; }
+.badge.commute { background: #d1fae5; color: #065f46; }
+.badge.personal { background: #fee2e2; color: #991b1b; }
+@media (prefers-color-scheme: dark) {
+  .badge.business { background: #1e3a8a; color: #bfdbfe; }
+  .badge.commute { background: #064e3b; color: #a7f3d0; }
+  .badge.personal { background: #7f1d1d; color: #fecaca; }
+}
+.day-group { background: var(--card); border-radius: var(--radius); padding: 12px 16px; margin-bottom: 10px; }
+.day-head {
+  display: flex; justify-content: space-between; align-items: baseline;
+  padding-bottom: 8px; border-bottom: 2px solid var(--border);
+}
+.day-head .d-date { font-weight: 700; font-size: 0.9rem; }
+.day-head .d-total { font-size: 0.8rem; color: var(--muted); }
+.empty { text-align: center; color: var(--muted); padding: 28px 0; font-size: 0.88rem; }
+
+/* ═══════════ 월 내비 / 통계 ═══════════ */
+.month-nav { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 8px; }
+.month-label { font-weight: 700; font-size: 1.05rem; min-width: 120px; text-align: center; }
+.stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+.stats-grid .s-item { background: var(--bg); border-radius: 10px; padding: 12px; text-align: center; }
+.stats-grid .s-item b { display: block; font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.stats-grid .s-item small { color: var(--muted); font-size: 0.72rem; }
+.usage-bar-wrap label { margin-bottom: 6px; }
+.usage-bar { height: 14px; background: var(--bg); border-radius: 999px; overflow: hidden; }
+.usage-fill { height: 100%; background: var(--green); border-radius: 999px; width: 0; transition: width .4s; }
+.usage-pct { display: block; text-align: right; font-weight: 700; font-size: 0.9rem; margin-top: 4px; }
+
+/* ═══════════ 관리 목록 ═══════════ */
+.manage-list .m-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 2px; border-bottom: 1px solid var(--border);
+}
+.manage-list .m-item .m-info { flex: 1; min-width: 0; }
+.manage-list .m-item .m-info b { font-size: 0.9rem; display: block; }
+.manage-list .m-item .m-info small { color: var(--muted); font-size: 0.75rem; }
+.m-actions { display: flex; gap: 6px; }
+
+/* ═══════════ 탭 바 ═══════════ */
+.tab-bar {
+  position: fixed; bottom: 0; left: 0; right: 0; z-index: 10;
+  display: flex; background: var(--card);
+  border-top: 1px solid var(--border);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.tab-bar button {
+  flex: 1; padding: 8px 0 6px; background: none;
+  font-size: 0.7rem; color: var(--muted); font-weight: 600; border-radius: 0;
+}
+.tab-bar button span { display: block; font-size: 1.25rem; margin-bottom: 1px; }
+.tab-bar button.active { color: var(--primary); }
+
+/* ═══════════ 모달 / 토스트 ═══════════ */
+.modal {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(0,0,0,0.5);
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.modal-body {
+  background: var(--card); width: 100%; max-width: 640px;
+  max-height: 88vh; overflow-y: auto;
+  border-radius: var(--radius) var(--radius) 0 0; padding: 20px 16px calc(20px + env(safe-area-inset-bottom));
+}
+.modal-body h2 { margin-bottom: 14px; }
+.modal-actions { display: flex; gap: 8px; margin-top: 16px; }
+.modal-actions button { flex: 1; margin: 0; }
+.ai-hint {
+  font-size: 0.8rem; background: #eef2ff; color: #3730a3;
+  padding: 8px 10px; border-radius: 8px; margin-bottom: 8px;
+}
+@media (prefers-color-scheme: dark) { .ai-hint { background: #312e81; color: #c7d2fe; } }
+.toast {
+  position: fixed; bottom: calc(76px + env(safe-area-inset-bottom)); left: 50%;
+  transform: translateX(-50%); z-index: 100;
+  background: var(--text); color: var(--bg);
+  padding: 10px 18px; border-radius: 999px; font-size: 0.85rem;
+  max-width: 90%; text-align: center;
+}

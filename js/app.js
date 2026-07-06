@@ -1,0 +1,539 @@
+/* ═══════════════════════════════════════════════
+ * app.js — 메인 앱 로직 (UI · 운행 흐름 · 데이터 연결)
+ * ═══════════════════════════════════════════════ */
+(() => {
+  'use strict';
+
+  const $ = (sel) => document.querySelector(sel);
+  const $$ = (sel) => document.querySelectorAll(sel);
+
+  /* ── 상태 ── */
+  let vehicles = [], drivers = [];
+  let activeTrip = null;          // { startedAt, start:{lat,lon}, vehicleId, driverId, baseKm }
+  let liveTimer = null;
+  let logMonth = monthKey(new Date());
+  let statsMonth = monthKey(new Date());
+  let editingTripId = null;
+
+  function monthKey(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
+  function monthLabel(key) { const [y, m] = key.split('-'); return `${y}년 ${Number(m)}월`; }
+  function shiftMonth(key, delta) {
+    const [y, m] = key.split('-').map(Number);
+    return monthKey(new Date(y, m - 1 + delta, 1));
+  }
+  function todayStr() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  function timeStr(d) { return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
+
+  function toast(msg, ms = 2600) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.remove('hidden');
+    clearTimeout(t._timer);
+    t._timer = setTimeout(() => t.classList.add('hidden'), ms);
+  }
+
+  function gpsStatus(state) { // 'off' | 'on' | 'err'
+    const el = $('#gps-status');
+    el.className = 'gps-status' + (state === 'on' ? ' on' : state === 'err' ? ' err' : '');
+    el.textContent = state === 'on' ? 'GPS 추적중' : state === 'err' ? 'GPS 오류' : 'GPS';
+  }
+
+  /* ═══════════ 초기화 ═══════════ */
+  async function init() {
+    vehicles = await DB.all('vehicles');
+    drivers = await DB.all('drivers');
+    if (vehicles.length === 0) {
+      const v = { model: '내 차량', plate: '', odometer: 0 };
+      v.id = await DB.add('vehicles', v);
+      vehicles = [v];
+    }
+    if (drivers.length === 0) {
+      const d = { name: '본인', dept: '' };
+      d.id = await DB.add('drivers', d);
+      drivers = [d];
+    }
+    renderSelects();
+    bindTabs();
+    bindDrive();
+    bindLog();
+    bindStats();
+    bindSettings();
+    bindModal();
+    await renderTodayTrips();
+    await renderLog();
+    await renderStats();
+    await renderSettings();
+    await resumeIfNeeded();
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+
+  function renderSelects() {
+    const vOpts = vehicles.map(v => `<option value="${v.id}">${escapeHtml(v.model)}${v.plate ? ' (' + escapeHtml(v.plate) + ')' : ''}</option>`).join('');
+    const dOpts = drivers.map(d => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join('');
+    for (const id of ['drive-vehicle', 'f-vehicle', 'stats-vehicle']) $('#' + id).innerHTML = vOpts;
+    $('#log-vehicle').innerHTML = '<option value="">전체</option>' + vOpts;
+    for (const id of ['drive-driver', 'f-driver']) $('#' + id).innerHTML = dOpts;
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  /* ═══════════ 탭 ═══════════ */
+  function bindTabs() {
+    $$('.tab-bar button').forEach(btn => btn.addEventListener('click', () => {
+      $$('.tab-bar button').forEach(b => b.classList.toggle('active', b === btn));
+      $$('.tab').forEach(t => t.classList.toggle('active', t.id === btn.dataset.tab));
+      if (btn.dataset.tab === 'tab-log') renderLog();
+      if (btn.dataset.tab === 'tab-stats') renderStats();
+      if (btn.dataset.tab === 'tab-settings') renderSettings();
+    }));
+  }
+
+  /* ═══════════ 운행 탭 ═══════════ */
+  function bindDrive() {
+    $('#btn-start').addEventListener('click', () => startTrip(false));
+    $('#btn-stop').addEventListener('click', endTrip);
+    $('#auto-detect').addEventListener('change', (e) => {
+      if (e.target.checked) {
+        AI.startAutoDetect({
+          isDriving: () => !!activeTrip,
+          onDriveStart: () => { toast('🤖 주행이 감지되어 운행을 시작합니다.'); startTrip(true); },
+          onDriveEnd: () => { toast('🤖 정차가 감지되어 운행을 종료합니다.'); endTrip(); },
+        });
+        $('#auto-detect-status').textContent = '자동 감지 대기 중… (화면이 켜져 있는 동안 동작합니다)';
+      } else {
+        AI.stopAutoDetect();
+        $('#auto-detect-status').textContent = '';
+      }
+    });
+  }
+
+  async function startTrip(auto) {
+    if (activeTrip) return;
+    const vehicleId = Number($('#drive-vehicle').value);
+    const driverId = Number($('#drive-driver').value);
+    let start = null;
+    try { start = await Geo.currentPosition(); }
+    catch (e) {
+      if (!auto) { toast('현재 위치를 가져올 수 없습니다. 위치 권한을 확인해 주세요.'); gpsStatus('err'); return; }
+    }
+    activeTrip = { startedAt: Date.now(), start, vehicleId, driverId, baseKm: 0, liveKm: 0 };
+    await DB.setSetting('activeTrip', activeTrip);
+    beginTracking();
+    $('#drive-idle').classList.add('hidden');
+    $('#drive-active').classList.remove('hidden');
+    if (start) {
+      Geo.reverseGeocode(start.lat, start.lon).then(addr => {
+        activeTrip.startAddress = addr;
+        $('#live-origin').textContent = `출발지: ${addr}`;
+        DB.setSetting('activeTrip', activeTrip);
+      });
+    }
+  }
+
+  function beginTracking() {
+    gpsStatus('on');
+    let lastSave = 0;
+    Geo.startTracking((u) => {
+      activeTrip.liveKm = activeTrip.baseKm + u.distanceKm;
+      activeTrip.last = { lat: u.lat, lon: u.lon };
+      if (!activeTrip.start) activeTrip.start = { lat: u.lat, lon: u.lon }; // 시작 위치 못 얻었던 경우 보정
+      $('#live-dist').textContent = activeTrip.liveKm.toFixed(1);
+      $('#live-speed').textContent = Math.round(u.speedKmh);
+      // 새로고침 대비 30초마다 진행 상황 저장
+      if (Date.now() - lastSave > 30000) {
+        lastSave = Date.now();
+        DB.setSetting('activeTrip', { ...activeTrip, baseKm: activeTrip.liveKm });
+      }
+    }, () => gpsStatus('err'));
+    liveTimer = setInterval(() => {
+      const s = Math.floor((Date.now() - activeTrip.startedAt) / 1000);
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+      $('#live-time').textContent = h > 0
+        ? `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+        : `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    }, 1000);
+  }
+
+  async function endTrip() {
+    if (!activeTrip) return;
+    const result = Geo.stopTracking();
+    clearInterval(liveTimer);
+    gpsStatus('off');
+
+    const trip = await buildTripRecord(result);
+    $('#drive-idle').classList.remove('hidden');
+    $('#drive-active').classList.add('hidden');
+    $('#live-origin').textContent = '';
+    $('#live-dist').textContent = '0.0';
+    $('#live-time').textContent = '00:00';
+    activeTrip = null;
+    await DB.setSetting('activeTrip', null);
+
+    if (!trip) { toast('이동이 기록되지 않아 저장하지 않았습니다.'); return; }
+    await renderTodayTrips();
+    openModal(trip.id); // 저장 직후 확인/보완할 수 있게 편집창 표시
+    toast(`운행 저장 완료 — ${trip.distanceKm.toFixed(1)}km`);
+  }
+
+  /** 추적 결과 → 운행 기록 생성 (주소 변환·AI 분류·계기판 거리 포함) */
+  async function buildTripRecord(result) {
+    const at = activeTrip;
+    const startPos = at.start || (result && result.start);
+    const endPos = (result && result.end) || at.last;
+    const distanceKm = Math.round(((result ? result.distanceKm : 0) + at.baseKm) * 10) / 10;
+    if (!startPos || !endPos || distanceKm < 0.1) return null;
+
+    const started = new Date(at.startedAt), ended = new Date();
+    const [startAddress, endAddress] = await Promise.all([
+      at.startAddress ? Promise.resolve(at.startAddress) : Geo.reverseGeocode(startPos.lat, startPos.lon),
+      Geo.reverseGeocode(endPos.lat, endPos.lon),
+    ]);
+    const startPlace = await AI.recordVisit(startPos.lat, startPos.lon, startAddress);
+    const endPlace = await AI.recordVisit(endPos.lat, endPos.lon, endAddress);
+
+    const date = `${started.getFullYear()}-${String(started.getMonth() + 1).padStart(2, '0')}-${String(started.getDate()).padStart(2, '0')}`;
+    const ai = await AI.classifyTrip({ startPlace, endPlace, date, startTime: timeStr(started) });
+
+    const vehicle = vehicles.find(v => v.id === at.vehicleId);
+    const odoBefore = vehicle ? Math.round(vehicle.odometer || 0) : null;
+    const odoAfter = odoBefore != null ? Math.round(odoBefore + distanceKm) : null;
+
+    const trip = {
+      date, startTime: timeStr(started), endTime: timeStr(ended),
+      startAddress: AI.displayName(startPlace, startAddress),
+      endAddress: AI.displayName(endPlace, endAddress),
+      startCoords: startPos, endCoords: endPos,
+      startPlaceId: startPlace.id, endPlaceId: endPlace.id,
+      distanceKm, odoBefore, odoAfter,
+      vehicleId: at.vehicleId, driverId: at.driverId,
+      purpose: ai.purpose, purposeConfirmed: false,
+      aiReason: ai.reason, note: '',
+      path: result ? result.path : [],
+    };
+    trip.id = await DB.add('trips', trip);
+    if (vehicle) { vehicle.odometer = odoAfter; await DB.put('vehicles', vehicle); }
+    return trip;
+  }
+
+  /** 앱이 운행 중 새로고침/재시작된 경우 추적 재개 */
+  async function resumeIfNeeded() {
+    const saved = await DB.getSetting('activeTrip', null);
+    if (!saved) return;
+    activeTrip = { ...saved, baseKm: saved.baseKm || 0 };
+    $('#drive-idle').classList.add('hidden');
+    $('#drive-active').classList.remove('hidden');
+    if (activeTrip.startAddress) $('#live-origin').textContent = `출발지: ${activeTrip.startAddress}`;
+    beginTracking();
+    toast('진행 중이던 운행을 이어서 기록합니다.');
+  }
+
+  /* ═══════════ 운행 목록 렌더링 ═══════════ */
+  function tripRowHtml(t) {
+    return `
+      <div class="trip" data-id="${t.id}">
+        <span class="t-time">${t.startTime}</span>
+        <div class="t-route">
+          <div class="t-path">${escapeHtml(t.startAddress || '?')} → ${escapeHtml(t.endAddress || '?')}</div>
+          <div class="t-note">${escapeHtml(t.note || '')}</div>
+        </div>
+        <span class="badge ${t.purpose}">${AI.label(t.purpose)}${t.purposeConfirmed ? '' : ' ·AI'}</span>
+        <span class="t-dist">${(t.distanceKm || 0).toFixed(1)}km</span>
+      </div>`;
+  }
+
+  async function renderTodayTrips() {
+    const today = todayStr();
+    const trips = (await DB.tripsBetween(today, today))
+      .sort((a, b) => b.startTime.localeCompare(a.startTime));
+    $('#today-trips').innerHTML = trips.length
+      ? trips.map(tripRowHtml).join('')
+      : '<div class="empty">오늘 기록된 운행이 없습니다.</div>';
+    bindTripClicks($('#today-trips'));
+  }
+
+  function bindTripClicks(container) {
+    container.querySelectorAll('.trip').forEach(el =>
+      el.addEventListener('click', () => openModal(Number(el.dataset.id))));
+  }
+
+  /* ═══════════ 일지 탭 ═══════════ */
+  function bindLog() {
+    $('#log-prev').addEventListener('click', () => { logMonth = shiftMonth(logMonth, -1); renderLog(); });
+    $('#log-next').addEventListener('click', () => { logMonth = shiftMonth(logMonth, 1); renderLog(); });
+    $('#log-vehicle').addEventListener('change', renderLog);
+    $('#btn-add-manual').addEventListener('click', () => openModal(null));
+  }
+
+  async function renderLog() {
+    $('#log-month').textContent = monthLabel(logMonth);
+    const vFilter = $('#log-vehicle').value;
+    let trips = await DB.tripsBetween(`${logMonth}-01`, `${logMonth}-31`);
+    if (vFilter) trips = trips.filter(t => t.vehicleId === Number(vFilter));
+    trips.sort((a, b) => (b.date + b.startTime).localeCompare(a.date + a.startTime));
+
+    const byDate = {};
+    for (const t of trips) (byDate[t.date] ||= []).push(t);
+
+    const html = Object.entries(byDate).map(([date, list]) => {
+      const total = list.reduce((s, t) => s + (t.distanceKm || 0), 0);
+      const d = new Date(date + 'T00:00');
+      const dow = ['일', '월', '화', '수', '목', '금', '토'][d.getDay()];
+      return `
+        <div class="day-group">
+          <div class="day-head">
+            <span class="d-date">${date} (${dow})</span>
+            <span class="d-total">${list.length}건 · ${total.toFixed(1)}km</span>
+          </div>
+          ${list.map(tripRowHtml).join('')}
+        </div>`;
+    }).join('');
+    $('#log-list').innerHTML = html || '<div class="card"><div class="empty">이 달의 운행 기록이 없습니다.</div></div>';
+    bindTripClicks($('#log-list'));
+  }
+
+  /* ═══════════ 통계 탭 ═══════════ */
+  function bindStats() {
+    $('#stats-prev').addEventListener('click', () => { statsMonth = shiftMonth(statsMonth, -1); renderStats(); });
+    $('#stats-next').addEventListener('click', () => { statsMonth = shiftMonth(statsMonth, 1); renderStats(); });
+    $('#stats-vehicle').addEventListener('change', renderStats);
+    $('#btn-export-nts').addEventListener('click', async () => {
+      const { vehicle, trips } = await statsData();
+      if (!trips.length) { toast('내보낼 기록이 없습니다.'); return; }
+      const [y, m] = statsMonth.split('-').map(Number);
+      await Exporter.exportNts(y, m, vehicle, trips, drivers);
+      toast('운행기록부 CSV를 다운로드했습니다.');
+    });
+    $('#btn-export-json').addEventListener('click', async () => {
+      await Exporter.exportJson();
+      toast('백업 파일을 다운로드했습니다.');
+    });
+  }
+
+  async function statsData() {
+    const vehicleId = Number($('#stats-vehicle').value);
+    const vehicle = vehicles.find(v => v.id === vehicleId) || null;
+    let trips = await DB.tripsBetween(`${statsMonth}-01`, `${statsMonth}-31`);
+    if (vehicle) trips = trips.filter(t => t.vehicleId === vehicle.id);
+    return { vehicle, trips };
+  }
+
+  async function renderStats() {
+    $('#stats-month').textContent = monthLabel(statsMonth);
+    const { trips } = await statsData();
+    const sum = p => trips.filter(t => t.purpose === p).reduce((s, t) => s + (t.distanceKm || 0), 0);
+    const total = trips.reduce((s, t) => s + (t.distanceKm || 0), 0);
+    const biz = sum('business'), commute = sum('commute'), personal = sum('personal');
+    const workKm = biz + commute;
+    const ratio = total > 0 ? workKm / total * 100 : 0;
+    $('#stats-summary').innerHTML = `
+      <div class="s-item"><b>${trips.length}</b><small>운행 건수</small></div>
+      <div class="s-item"><b>${total.toFixed(1)}</b><small>총 주행 (km)</small></div>
+      <div class="s-item"><b>${biz.toFixed(1)}</b><small>일반업무 (km)</small></div>
+      <div class="s-item"><b>${commute.toFixed(1)}</b><small>출·퇴근 (km)</small></div>
+      <div class="s-item"><b>${personal.toFixed(1)}</b><small>비업무 (km)</small></div>
+      <div class="s-item"><b>${workKm.toFixed(1)}</b><small>업무용 합계 (km)</small></div>`;
+    $('#usage-fill').style.width = `${ratio.toFixed(1)}%`;
+    $('#usage-pct').textContent = total > 0 ? `${ratio.toFixed(1)}%` : '기록 없음';
+  }
+
+  /* ═══════════ 설정 탭 ═══════════ */
+  function bindSettings() {
+    $('#btn-add-vehicle').addEventListener('click', async () => {
+      const model = prompt('차종 (예: 그랜저 하이브리드)');
+      if (!model) return;
+      const plate = prompt('자동차등록번호 (예: 12가 3456)') || '';
+      const odo = Number(prompt('현재 계기판 누적거리 (km)') || 0);
+      const v = { model, plate, odometer: odo };
+      v.id = await DB.add('vehicles', v);
+      vehicles.push(v);
+      renderSelects(); renderSettings();
+    });
+    $('#btn-add-driver').addEventListener('click', async () => {
+      const name = prompt('운전자 성명');
+      if (!name) return;
+      const dept = prompt('부서 (예: 영업팀)') || '';
+      const d = { name, dept };
+      d.id = await DB.add('drivers', d);
+      drivers.push(d);
+      renderSelects(); renderSettings();
+    });
+    $('#btn-save-settings').addEventListener('click', async () => {
+      await DB.setSetting('company', $('#set-company').value.trim());
+      await DB.setSetting('kakaoKey', $('#set-kakao').value.trim());
+      toast('설정을 저장했습니다.');
+    });
+    $('#btn-import-json').addEventListener('click', () => $('#import-file').click());
+    $('#import-file').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const data = JSON.parse(await file.text());
+        await DB.importAll(data);
+        vehicles = await DB.all('vehicles');
+        drivers = await DB.all('drivers');
+        renderSelects();
+        await Promise.all([renderTodayTrips(), renderLog(), renderStats(), renderSettings()]);
+        toast('백업을 복원했습니다.');
+      } catch (err) { toast('복원 실패: 올바른 백업 파일이 아닙니다.'); }
+      e.target.value = '';
+    });
+  }
+
+  async function renderSettings() {
+    $('#set-company').value = await DB.getSetting('company', '');
+    $('#set-kakao').value = await DB.getSetting('kakaoKey', '');
+
+    $('#vehicle-list').innerHTML = vehicles.map(v => `
+      <div class="m-item">
+        <div class="m-info"><b>${escapeHtml(v.model)}</b>
+          <small>${escapeHtml(v.plate || '번호 미등록')} · 누적 ${Math.round(v.odometer || 0).toLocaleString()}km</small></div>
+        <div class="m-actions">
+          <button class="btn-small" data-act="edit-vehicle" data-id="${v.id}">수정</button>
+          <button class="btn-small" data-act="del-vehicle" data-id="${v.id}">삭제</button>
+        </div>
+      </div>`).join('') || '<div class="empty">등록된 차량이 없습니다.</div>';
+
+    $('#driver-list').innerHTML = drivers.map(d => `
+      <div class="m-item">
+        <div class="m-info"><b>${escapeHtml(d.name)}</b><small>${escapeHtml(d.dept || '부서 미지정')}</small></div>
+        <div class="m-actions">
+          <button class="btn-small" data-act="edit-driver" data-id="${d.id}">수정</button>
+          <button class="btn-small" data-act="del-driver" data-id="${d.id}">삭제</button>
+        </div>
+      </div>`).join('') || '<div class="empty">등록된 운전자가 없습니다.</div>';
+
+    const places = (await DB.all('places')).sort((a, b) => (b.visits || 0) - (a.visits || 0)).slice(0, 30);
+    const kindLabel = { home: '🏠 집', work: '🏢 회사', client: '🤝 거래처', '': '미지정' };
+    $('#place-list').innerHTML = places.map(p => `
+      <div class="m-item">
+        <div class="m-info"><b>${escapeHtml(p.label || p.address || '이름 없는 장소')}</b>
+          <small>${kindLabel[p.kind] || '미지정'} · 방문 ${p.visits || 0}회</small></div>
+        <div class="m-actions">
+          <button class="btn-small" data-act="edit-place" data-id="${p.id}">이름/종류</button>
+        </div>
+      </div>`).join('') || '<div class="empty">운행이 쌓이면 자주 가는 장소가 자동으로 등록됩니다.</div>';
+
+    bindManageActions();
+  }
+
+  function bindManageActions() {
+    $$('#tab-settings [data-act]').forEach(btn => {
+      btn.onclick = async () => {
+        const id = Number(btn.dataset.id);
+        const act = btn.dataset.act;
+        if (act === 'edit-vehicle') {
+          const v = vehicles.find(x => x.id === id);
+          v.model = prompt('차종', v.model) || v.model;
+          v.plate = prompt('자동차등록번호', v.plate) ?? v.plate;
+          v.odometer = Number(prompt('계기판 누적거리 (km)', v.odometer) || v.odometer);
+          await DB.put('vehicles', v);
+        } else if (act === 'del-vehicle') {
+          if (vehicles.length <= 1) { toast('최소 1대의 차량이 필요합니다.'); return; }
+          if (!confirm('이 차량을 삭제할까요? (운행 기록은 유지됩니다)')) return;
+          await DB.del('vehicles', id);
+          vehicles = vehicles.filter(x => x.id !== id);
+        } else if (act === 'edit-driver') {
+          const d = drivers.find(x => x.id === id);
+          d.name = prompt('성명', d.name) || d.name;
+          d.dept = prompt('부서', d.dept) ?? d.dept;
+          await DB.put('drivers', d);
+        } else if (act === 'del-driver') {
+          if (drivers.length <= 1) { toast('최소 1명의 운전자가 필요합니다.'); return; }
+          if (!confirm('이 운전자를 삭제할까요?')) return;
+          await DB.del('drivers', id);
+          drivers = drivers.filter(x => x.id !== id);
+        } else if (act === 'edit-place') {
+          const p = await DB.get('places', id);
+          const label = prompt('장소 이름 (예: 본사, 김포공장, A거래처)', p.label || '');
+          if (label !== null) p.label = label.trim();
+          const kind = prompt('종류를 입력하세요 — home(집) / work(회사) / client(거래처) / 빈칸(기타)', p.kind || '');
+          if (kind !== null && ['home', 'work', 'client', ''].includes(kind.trim())) p.kind = kind.trim();
+          await DB.put('places', p);
+        }
+        renderSelects();
+        renderSettings();
+      };
+    });
+  }
+
+  /* ═══════════ 운행 편집 모달 ═══════════ */
+  function bindModal() {
+    $('#f-cancel').addEventListener('click', closeModal);
+    $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
+    $('#f-delete').addEventListener('click', async () => {
+      if (!editingTripId || !confirm('이 운행 기록을 삭제할까요?')) return;
+      await DB.del('trips', editingTripId);
+      closeModal();
+      await Promise.all([renderTodayTrips(), renderLog(), renderStats()]);
+      toast('삭제했습니다.');
+    });
+    $('#trip-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const base = editingTripId ? await DB.get('trips', editingTripId) : {};
+      const trip = {
+        ...base,
+        date: $('#f-date').value,
+        startTime: $('#f-start-time').value,
+        endTime: $('#f-end-time').value,
+        startAddress: $('#f-origin').value.trim(),
+        endAddress: $('#f-dest').value.trim(),
+        distanceKm: Math.round(Number($('#f-dist').value) * 10) / 10,
+        vehicleId: Number($('#f-vehicle').value),
+        driverId: Number($('#f-driver').value),
+        purpose: $('#f-purpose').value,
+        purposeConfirmed: true,
+        note: $('#f-note').value.trim(),
+      };
+      if (editingTripId) { trip.id = editingTripId; await DB.put('trips', trip); }
+      else {
+        const vehicle = vehicles.find(v => v.id === trip.vehicleId);
+        if (vehicle) {
+          trip.odoBefore = Math.round(vehicle.odometer || 0);
+          trip.odoAfter = Math.round(trip.odoBefore + trip.distanceKm);
+          vehicle.odometer = trip.odoAfter;
+          await DB.put('vehicles', vehicle);
+        }
+        await DB.add('trips', trip);
+      }
+      closeModal();
+      await Promise.all([renderTodayTrips(), renderLog(), renderStats()]);
+      toast('저장했습니다.');
+    });
+  }
+
+  async function openModal(tripId) {
+    editingTripId = tripId;
+    const t = tripId ? await DB.get('trips', tripId) : null;
+    $('#modal-title').textContent = t ? '운행 기록 확인/수정' : '수동 기록 추가';
+    $('#f-delete').classList.toggle('hidden', !t);
+    $('#f-date').value = t?.date || todayStr();
+    $('#f-start-time').value = t?.startTime || timeStr(new Date());
+    $('#f-end-time').value = t?.endTime || timeStr(new Date());
+    $('#f-origin').value = t?.startAddress || '';
+    $('#f-dest').value = t?.endAddress || '';
+    $('#f-dist').value = t?.distanceKm ?? '';
+    $('#f-vehicle').value = t?.vehicleId || vehicles[0]?.id;
+    $('#f-driver').value = t?.driverId || drivers[0]?.id;
+    $('#f-purpose').value = t?.purpose || 'business';
+    $('#f-note').value = t?.note || '';
+    const hint = $('#f-ai-hint');
+    if (t && !t.purposeConfirmed && t.aiReason) {
+      hint.textContent = `🤖 AI 분류: ${AI.label(t.purpose)} — ${t.aiReason}`;
+      hint.classList.remove('hidden');
+    } else hint.classList.add('hidden');
+    $('#modal').classList.remove('hidden');
+  }
+
+  function closeModal() {
+    $('#modal').classList.add('hidden');
+    editingTripId = null;
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();
