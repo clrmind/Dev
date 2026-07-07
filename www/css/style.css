@@ -209,3 +209,13 @@ button { font-family: inherit; cursor: pointer; border: none; border-radius: 10p
   max-height: 55vh;
   overflow-y: auto;
 }
+
+/* ═══════════ 운행 경로 지도 ═══════════ */
+.trip-map {
+  height: 220px;
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  z-index: 0;
+}

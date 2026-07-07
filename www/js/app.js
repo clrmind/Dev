@@ -13,7 +13,10 @@
   let liveTimer = null;
   let logMonth = monthKey(new Date());
   let statsMonth = monthKey(new Date());
+  let expMonth = monthKey(new Date());
   let editingTripId = null;
+  let editingExpenseId = null;
+  let tripMap = null; // Leaflet 지도 인스턴스 (모달에서 재사용)
 
   function monthKey(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
   function monthLabel(key) { const [y, m] = key.split('-'); return `${y}년 ${Number(m)}월`; }
@@ -60,11 +63,13 @@
     bindDrive();
     bindLog();
     bindStats();
+    bindExpenses();
     bindSettings();
     bindModal();
     await renderTodayTrips();
     await renderLog();
     await renderStats();
+    await renderExpenses();
     await renderSettings();
     await resumeIfNeeded();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -73,8 +78,9 @@
   function renderSelects() {
     const vOpts = vehicles.map(v => `<option value="${v.id}">${escapeHtml(v.model)}${v.plate ? ' (' + escapeHtml(v.plate) + ')' : ''}</option>`).join('');
     const dOpts = drivers.map(d => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join('');
-    for (const id of ['drive-vehicle', 'f-vehicle', 'stats-vehicle']) $('#' + id).innerHTML = vOpts;
+    for (const id of ['drive-vehicle', 'f-vehicle', 'stats-vehicle', 'x-vehicle']) $('#' + id).innerHTML = vOpts;
     $('#log-vehicle').innerHTML = '<option value="">전체</option>' + vOpts;
+    $('#exp-vehicle').innerHTML = '<option value="">전체</option>' + vOpts;
     for (const id of ['drive-driver', 'f-driver']) $('#' + id).innerHTML = dOpts;
   }
 
@@ -90,6 +96,7 @@
       $$('.tab').forEach(t => t.classList.toggle('active', t.id === btn.dataset.tab));
       if (btn.dataset.tab === 'tab-log') renderLog();
       if (btn.dataset.tab === 'tab-stats') renderStats();
+      if (btn.dataset.tab === 'tab-expense') renderExpenses();
       if (btn.dataset.tab === 'tab-settings') renderSettings();
     }));
   }
@@ -179,6 +186,7 @@
     await renderTodayTrips();
     openModal(trip.id); // 저장 직후 확인/보완할 수 있게 편집창 표시
     toast(`운행 저장 완료 — ${trip.distanceKm.toFixed(1)}km`);
+    Sync.autoPush(); // 자동 동기화(설정 시) — 실패해도 로컬 기록에는 영향 없음
   }
 
   /** 추적 결과 → 운행 기록 생성 (주소 변환·AI 분류·계기판 거리 포함) */
@@ -373,6 +381,124 @@
     $('#usage-pct').textContent = total > 0 ? `${ratio.toFixed(1)}%` : '기록 없음';
   }
 
+  /* ═══════════ 비용 탭 ═══════════ */
+  const EXP_TYPE = {
+    fuel: '⛽ 주유', maintenance: '🔧 정비', toll: '🛣️ 통행료', parking: '🅿️ 주차', etc: '기타',
+  };
+  const won = (n) => Math.round(n || 0).toLocaleString('ko-KR');
+
+  function bindExpenses() {
+    $('#exp-prev').addEventListener('click', () => { expMonth = shiftMonth(expMonth, -1); renderExpenses(); });
+    $('#exp-next').addEventListener('click', () => { expMonth = shiftMonth(expMonth, 1); renderExpenses(); });
+    $('#exp-vehicle').addEventListener('change', renderExpenses);
+    $('#btn-add-expense').addEventListener('click', () => openExpenseModal(null));
+
+    // 비용 모달
+    $('#x-cancel').addEventListener('click', closeExpenseModal);
+    $('#expense-modal').addEventListener('click', (e) => { if (e.target.id === 'expense-modal') closeExpenseModal(); });
+    $('#x-type').addEventListener('change', () =>
+      $('#x-fuel-row').classList.toggle('hidden', $('#x-type').value !== 'fuel'));
+    $('#x-delete').addEventListener('click', async () => {
+      if (!editingExpenseId || !confirm('이 비용 기록을 삭제할까요?')) return;
+      await DB.del('expenses', editingExpenseId);
+      closeExpenseModal();
+      await renderExpenses();
+      toast('삭제했습니다.');
+    });
+    $('#expense-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const exp = {
+        date: $('#x-date').value,
+        type: $('#x-type').value,
+        amount: Math.round(Number($('#x-amount').value) || 0),
+        vehicleId: Number($('#x-vehicle').value),
+        liters: $('#x-type').value === 'fuel' ? (Number($('#x-liters').value) || null) : null,
+        odometer: $('#x-type').value === 'fuel' ? (Number($('#x-odometer').value) || null) : null,
+        memo: $('#x-memo').value.trim(),
+      };
+      if (editingExpenseId) { exp.id = editingExpenseId; await DB.put('expenses', exp); }
+      else await DB.add('expenses', exp);
+      closeExpenseModal();
+      await renderExpenses();
+      toast('저장했습니다.');
+      Sync.autoPush();
+    });
+  }
+
+  async function openExpenseModal(expenseId) {
+    editingExpenseId = expenseId;
+    const x = expenseId ? await DB.get('expenses', expenseId) : null;
+    $('#expense-title').textContent = x ? '비용 기록 수정' : '비용 기록 추가';
+    $('#x-delete').classList.toggle('hidden', !x);
+    $('#x-date').value = x?.date || todayStr();
+    $('#x-type').value = x?.type || 'fuel';
+    $('#x-amount').value = x?.amount ?? '';
+    $('#x-vehicle').value = x?.vehicleId || vehicles[0]?.id;
+    $('#x-liters').value = x?.liters ?? '';
+    $('#x-odometer').value = x?.odometer ?? '';
+    $('#x-memo').value = x?.memo || '';
+    $('#x-fuel-row').classList.toggle('hidden', ($('#x-type').value) !== 'fuel');
+    $('#expense-modal').classList.remove('hidden');
+  }
+
+  function closeExpenseModal() {
+    $('#expense-modal').classList.add('hidden');
+    editingExpenseId = null;
+  }
+
+  async function renderExpenses() {
+    $('#exp-month').textContent = monthLabel(expMonth);
+    const vFilter = $('#exp-vehicle').value;
+    let expenses = await DB.expensesBetween(`${expMonth}-01`, `${expMonth}-31`);
+    if (vFilter) expenses = expenses.filter(x => x.vehicleId === Number(vFilter));
+    expenses.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+
+    // 요약
+    const sumType = (t) => expenses.filter(x => x.type === t).reduce((s, x) => s + (x.amount || 0), 0);
+    const total = expenses.reduce((s, x) => s + (x.amount || 0), 0);
+    let trips = await DB.tripsBetween(`${expMonth}-01`, `${expMonth}-31`);
+    if (vFilter) trips = trips.filter(t => t.vehicleId === Number(vFilter));
+    const monthKm = trips.reduce((s, t) => s + (t.distanceKm || 0), 0);
+    $('#exp-summary').innerHTML = `
+      <div class="s-item"><b>${won(total)}</b><small>총 비용 (원)</small></div>
+      <div class="s-item"><b>${won(sumType('fuel'))}</b><small>주유 (원)</small></div>
+      <div class="s-item"><b>${won(sumType('maintenance'))}</b><small>정비 (원)</small></div>
+      <div class="s-item"><b>${won(sumType('toll') + sumType('parking') + sumType('etc'))}</b><small>통행·주차·기타 (원)</small></div>
+      <div class="s-item"><b>${monthKm > 0 ? won(total / monthKm) : '—'}</b><small>km당 비용 (원)</small></div>
+      <div class="s-item"><b>${fuelEfficiency(expenses) ?? '—'}</b><small>평균 연비 (km/L)</small></div>`;
+    $('#exp-fuel-eff').textContent = fuelEfficiency(expenses)
+      ? '※ 연비는 이번 달 주유 기록의 계기판 거리 간격과 주유량으로 추정한 값입니다.'
+      : '주유 기록에 주유량(L)과 계기판 거리를 입력하면 연비가 계산됩니다.';
+
+    // 목록
+    $('#exp-list').innerHTML = expenses.length ? `
+      <div class="day-group">
+        ${expenses.map(x => `
+          <div class="trip" data-xid="${x.id}">
+            <span class="t-time">${x.date.slice(5)}</span>
+            <div class="t-route">
+              <div class="t-path">${EXP_TYPE[x.type] || x.type}${x.liters ? ` · ${x.liters}L` : ''}</div>
+              <div class="t-note">${escapeHtml(x.memo || '')}</div>
+            </div>
+            <span class="t-dist">${won(x.amount)}원</span>
+          </div>`).join('')}
+      </div>` : '<div class="card"><div class="empty">이 달의 비용 기록이 없습니다.</div></div>';
+    $('#exp-list').querySelectorAll('.trip').forEach(el =>
+      el.addEventListener('click', () => openExpenseModal(Number(el.dataset.xid))));
+  }
+
+  /** 주유 기록 2건 이상 + 계기판 거리/주유량이 있으면 평균 연비(km/L) 추정 */
+  function fuelEfficiency(expenses) {
+    const fuels = expenses.filter(x => x.type === 'fuel' && x.odometer && x.liters)
+      .sort((a, b) => a.odometer - b.odometer);
+    if (fuels.length < 2) return null;
+    const km = fuels[fuels.length - 1].odometer - fuels[0].odometer;
+    // 마지막 주유분은 아직 소비 전이므로 제외
+    const liters = fuels.slice(0, -1).reduce((s, x) => s + x.liters, 0);
+    if (km <= 0 || liters <= 0) return null;
+    return (km / liters).toFixed(1);
+  }
+
   /* ═══════════ 설정 탭 ═══════════ */
   function bindSettings() {
     $('#btn-add-vehicle').addEventListener('click', async () => {
@@ -398,7 +524,15 @@
       await DB.setSetting('company', $('#set-company').value.trim());
       await DB.setSetting('kakaoKey', $('#set-kakao').value.trim());
       await DB.setSetting('claudeKey', $('#set-claude').value.trim());
+      await saveSyncSettings();
       toast('설정을 저장했습니다.');
+    });
+    $('#btn-sync-now').addEventListener('click', async () => {
+      await saveSyncSettings(); // 입력만 하고 저장을 안 눌렀어도 반영
+      $('#sync-status').textContent = '동기화 중…';
+      const r = await Sync.push();
+      $('#sync-status').textContent = r.message;
+      toast(r.ok ? '동기화 완료' : '동기화 실패');
     });
     $('#btn-import-json').addEventListener('click', () => $('#import-file').click());
     $('#import-file').addEventListener('change', async (e) => {
@@ -410,17 +544,30 @@
         vehicles = await DB.all('vehicles');
         drivers = await DB.all('drivers');
         renderSelects();
-        await Promise.all([renderTodayTrips(), renderLog(), renderStats(), renderSettings()]);
+        await Promise.all([renderTodayTrips(), renderLog(), renderStats(), renderExpenses(), renderSettings()]);
         toast('백업을 복원했습니다.');
       } catch (err) { toast('복원 실패: 올바른 백업 파일이 아닙니다.'); }
       e.target.value = '';
     });
   }
 
+  async function saveSyncSettings() {
+    await DB.setSetting('syncUrl', $('#set-sync-url').value.trim());
+    await DB.setSetting('syncTeam', $('#set-sync-team').value.trim());
+    await DB.setSetting('syncDevice', $('#set-sync-device').value.trim());
+    await DB.setSetting('syncAuto', $('#set-sync-auto').checked);
+  }
+
   async function renderSettings() {
     $('#set-company').value = await DB.getSetting('company', '');
     $('#set-kakao').value = await DB.getSetting('kakaoKey', '');
     $('#set-claude').value = await DB.getSetting('claudeKey', '');
+    $('#set-sync-url').value = await DB.getSetting('syncUrl', '');
+    $('#set-sync-team').value = await DB.getSetting('syncTeam', '');
+    $('#set-sync-device').value = await DB.getSetting('syncDevice', '');
+    $('#set-sync-auto').checked = await DB.getSetting('syncAuto', false);
+    const last = await Sync.lastSyncAt();
+    $('#sync-status').textContent = last ? `마지막 동기화: ${last.replace('T', ' ').slice(0, 16)}` : '';
 
     $('#vehicle-list').innerHTML = vehicles.map(v => `
       <div class="m-item">
@@ -537,7 +684,49 @@
       closeModal();
       await Promise.all([renderTodayTrips(), renderLog(), renderStats()]);
       toast('저장했습니다.');
+      Sync.autoPush();
     });
+  }
+
+  /** 운행 경로/출발·도착 지점을 모달 안 지도에 표시 (Leaflet) */
+  function renderTripMap(t) {
+    const el = $('#f-map');
+    const hasPath = t?.path && t.path.length >= 2;
+    const hasEnds = t?.startCoords && t?.endCoords;
+    if (typeof L === 'undefined' || (!hasPath && !hasEnds)) {
+      el.classList.add('hidden');
+      return;
+    }
+    el.classList.remove('hidden');
+    if (!tripMap) {
+      tripMap = L.map('f-map', { attributionControl: true, zoomControl: false });
+      L.control.zoom({ position: 'bottomright' }).addTo(tripMap);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors',
+      }).addTo(tripMap);
+      tripMap._layers2 = L.layerGroup().addTo(tripMap); // 경로/마커 전용 레이어
+    }
+    tripMap._layers2.clearLayers();
+
+    const pts = hasPath
+      ? t.path.map(p => [p.lat, p.lon])
+      : [[t.startCoords.lat, t.startCoords.lon], [t.endCoords.lat, t.endCoords.lon]];
+    if (hasPath) {
+      L.polyline(pts, { color: '#1a56db', weight: 4, opacity: 0.85 }).addTo(tripMap._layers2);
+    } else {
+      L.polyline(pts, { color: '#1a56db', weight: 3, opacity: 0.5, dashArray: '6 8' }).addTo(tripMap._layers2);
+    }
+    L.circleMarker(pts[0], { radius: 7, color: '#059669', fillColor: '#059669', fillOpacity: 1 })
+      .bindPopup('출발').addTo(tripMap._layers2);
+    L.circleMarker(pts[pts.length - 1], { radius: 7, color: '#dc2626', fillColor: '#dc2626', fillOpacity: 1 })
+      .bindPopup('도착').addTo(tripMap._layers2);
+
+    // 모달이 표시된 뒤에 크기를 계산해야 타일이 올바르게 배치됨
+    setTimeout(() => {
+      tripMap.invalidateSize();
+      tripMap.fitBounds(L.latLngBounds(pts), { padding: [24, 24] });
+    }, 60);
   }
 
   async function openModal(tripId) {
@@ -561,6 +750,7 @@
       hint.classList.remove('hidden');
     } else hint.classList.add('hidden');
     $('#modal').classList.remove('hidden');
+    renderTripMap(t);
   }
 
   function closeModal() {

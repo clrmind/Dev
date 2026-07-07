@@ -6,3 +6,4 @@ android/local.properties
 android/.idea/
 *.apk
 *.aab
+server/data/

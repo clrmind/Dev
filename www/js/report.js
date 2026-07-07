@@ -10,7 +10,7 @@ const Report = (() => {
   const CLAUDE_MODEL = 'claude-opus-4-8';
 
   /* ── 리포트 입력 데이터 집계 ── */
-  function aggregate(monthKey, trips, vehicles, drivers) {
+  function aggregate(monthKey, trips, vehicles, drivers, expenses = []) {
     const [y, m] = monthKey.split('-').map(Number);
     const sum = (list) => list.reduce((s, t) => s + (t.distanceKm || 0), 0);
     const byPurpose = (p) => trips.filter(t => t.purpose === p);
@@ -51,6 +51,17 @@ const Report = (() => {
 
     const longest = [...trips].sort((a, b) => (b.distanceKm || 0) - (a.distanceKm || 0))[0] || null;
 
+    // 비용 집계 (주유/정비/기타)
+    const expSum = (type) => expenses.filter(x => x.type === type).reduce((s, x) => s + (x.amount || 0), 0);
+    const expTotal = expenses.reduce((s, x) => s + (x.amount || 0), 0);
+    const cost = expenses.length ? {
+      totalWon: expTotal,
+      fuelWon: expSum('fuel'),
+      maintenanceWon: expSum('maintenance'),
+      etcWon: expTotal - expSum('fuel') - expSum('maintenance'),
+      wonPerKm: total > 0 ? expTotal / total : null,
+    } : null;
+
     return {
       year: y, month: m,
       tripCount: trips.length,
@@ -58,7 +69,7 @@ const Report = (() => {
       workKm, usageRatio: total > 0 ? workKm / total * 100 : 0,
       drivingDays: Object.keys(byDate).length,
       avgKmPerTrip: trips.length ? total / trips.length : 0,
-      busiest, topDests, byVehicle, byDriver, longest,
+      busiest, topDests, byVehicle, byDriver, longest, cost,
       unconfirmedCount: trips.filter(t => !t.purposeConfirmed).length,
     };
   }
@@ -88,6 +99,12 @@ const Report = (() => {
       lines.push('');
       lines.push('자주 방문한 목적지: ' + a.topDests.map(([d, n]) => `${d}(${n}회)`).join(', '));
     }
+    if (a.cost) {
+      lines.push('');
+      lines.push(`차량 비용은 총 ${Math.round(a.cost.totalWon).toLocaleString('ko-KR')}원` +
+        `(주유 ${Math.round(a.cost.fuelWon).toLocaleString('ko-KR')}원, 정비 ${Math.round(a.cost.maintenanceWon).toLocaleString('ko-KR')}원, 기타 ${Math.round(a.cost.etcWon).toLocaleString('ko-KR')}원)이며` +
+        (a.cost.wonPerKm != null ? `, km당 약 ${Math.round(a.cost.wonPerKm).toLocaleString('ko-KR')}원이 들었습니다.` : '입니다.'));
+    }
     if (a.byDriver.length > 1) {
       lines.push('');
       lines.push('운전자별: ' + a.byDriver.map(d => `${d.name} ${d.count}건 ${fmt(d.km)}km`).join(', '));
@@ -106,7 +123,7 @@ const Report = (() => {
 경영지원팀에 제출할 수 있는 자연스러운 한국어 월간 운행 리포트를 작성해 주세요.
 
 요구사항:
-- 전체 운행 현황 요약, 업무사용비율에 대한 세무적 시사점(업무용승용차 비용 인정 관점), 운행 패턴 분석, 다음 달 개선 제안 순으로 구성
+- 전체 운행 현황 요약, 업무사용비율에 대한 세무적 시사점(업무용승용차 비용 인정 관점), 운행 패턴 분석, 차량 비용(cost 필드가 있으면) 언급, 다음 달 개선 제안 순으로 구성
 - 마크다운 제목 없이 문단 위주로, 400자 내외로 간결하게
 - 수치는 제공된 데이터만 사용하고 추측하지 않기
 
@@ -146,7 +163,8 @@ ${JSON.stringify(a, null, 2)}`;
    * @returns {Promise<{text: string, source: 'claude'|'local', error?: string}>}
    */
   async function generate(monthKey, trips, vehicles, drivers) {
-    const a = aggregate(monthKey, trips, vehicles, drivers);
+    const expenses = await DB.expensesBetween(`${monthKey}-01`, `${monthKey}-31`).catch(() => []);
+    const a = aggregate(monthKey, trips, vehicles, drivers, expenses);
     const apiKey = await DB.getSetting('claudeKey', '');
     if (apiKey && a.tripCount > 0) {
       try {

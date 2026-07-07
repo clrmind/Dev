@@ -1,14 +1,17 @@
 /* 서비스워커 — 앱 셸 캐싱으로 오프라인에서도 기록 가능 */
-const CACHE = 'vehicle-log-v2';
+const CACHE = 'vehicle-log-v3';
 const SHELL = [
   './',
   './index.html',
   './css/style.css',
+  './vendor/leaflet/leaflet.css',
+  './vendor/leaflet/leaflet.js',
   './js/db.js',
   './js/geo.js',
   './js/ai.js',
   './js/report.js',
   './js/export.js',
+  './js/sync.js',
   './js/app.js',
   './manifest.webmanifest',
   './icons/icon.svg',
