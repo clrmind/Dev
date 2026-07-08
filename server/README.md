@@ -27,8 +27,16 @@ PORT=8080 node server.js  # 포트 변경
 | 메서드 | 경로 | 설명 |
 |---|---|---|
 | POST | `/api/sync` | 앱이 기기 전체 데이터 푸시 `{teamCode, deviceId, deviceName, syncedAt, data}` |
-| GET | `/?team=팀코드` | 관리자 대시보드 |
-| GET | `/api/team/팀코드/csv?month=YYYY-MM` | 통합 운행 CSV (month 생략 시 전체) |
+| GET | `/api/team/팀코드/merged` | 팀 전체를 uid 기준 병합(최신 수정 우선 + 삭제 전파)한 데이터셋 — 앱의 양방향 동기화 '내려받기'가 사용 |
+| GET | `/?team=팀코드` | 관리자 대시보드 (필터: `month`, `device`, `vehicle`, `driver`, `purpose`) |
+| GET | `/api/team/팀코드/csv` | 통합 운행 CSV — 대시보드와 같은 필터 쿼리 지원, 중복 기록은 1건으로 병합 |
+
+## 병합 규칙 (양방향 동기화)
+
+- 모든 기록은 앱에서 전역 ID(`uid`)와 수정시각(`updatedAt`)을 갖습니다.
+- 같은 `uid`가 여러 기기에 있으면 `updatedAt`이 최신인 쪽이 이깁니다 (Last-Write-Wins).
+- 삭제는 tombstone(`{uid, store, deletedAt}`)으로 기록되어 모든 기기로 전파됩니다.
+- 구버전 앱(uid 없는 스냅샷)의 기록도 기기별 합성 uid로 대시보드에 포함됩니다.
 
 ## 보안 주의사항
 

@@ -73,6 +73,17 @@
     await renderSettings();
     await resumeIfNeeded();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+    // 자동 동기화가 켜져 있으면 앱 시작 시 조용히 양방향 동기화
+    Sync.config().then(async cfg => {
+      if (cfg.url && cfg.team && cfg.auto) {
+        const r = await Sync.fullSync();
+        if (r.ok && r.applied > 0) {
+          await refreshAfterSync();
+          toast(`다른 기기의 변경 ${r.applied}건을 반영했습니다.`);
+        }
+      }
+    });
   }
 
   function renderSelects() {
@@ -529,8 +540,9 @@
     });
     $('#btn-sync-now').addEventListener('click', async () => {
       await saveSyncSettings(); // 입력만 하고 저장을 안 눌렀어도 반영
-      $('#sync-status').textContent = '동기화 중…';
-      const r = await Sync.push();
+      $('#sync-status').textContent = '동기화 중… (업로드 후 다른 기기의 기록을 내려받습니다)';
+      const r = await Sync.fullSync();
+      if (r.ok && r.applied > 0) await refreshAfterSync(); // renderSettings가 상태 문구를 덮으므로 먼저 실행
       $('#sync-status').textContent = r.message;
       toast(r.ok ? '동기화 완료' : '동기화 실패');
     });
@@ -549,6 +561,14 @@
       } catch (err) { toast('복원 실패: 올바른 백업 파일이 아닙니다.'); }
       e.target.value = '';
     });
+  }
+
+  /** 풀 동기화로 데이터가 바뀐 뒤 화면/상태 새로고침 */
+  async function refreshAfterSync() {
+    vehicles = await DB.all('vehicles');
+    drivers = await DB.all('drivers');
+    renderSelects();
+    await Promise.all([renderTodayTrips(), renderLog(), renderStats(), renderExpenses(), renderSettings()]);
   }
 
   async function saveSyncSettings() {

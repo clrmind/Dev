@@ -1,12 +1,37 @@
 /* ═══════════════════════════════════════════════
  * db.js — IndexedDB 저장소
  * 저장소: trips(운행기록), vehicles(차량), drivers(운전자),
- *         places(학습된 장소), expenses(주유/정비 비용), settings(설정)
+ *         places(학습된 장소), expenses(주유/정비 비용),
+ *         tombstones(삭제 전파용), settings(설정)
+ *
+ * 동기화 메타: SYNCED 저장소의 레코드는 저장 시 자동으로
+ *  - uid       전역 고유 ID (기기 간 병합 기준)
+ *  - updatedAt 마지막 수정 시각 (최신 수정 우선 병합에 사용)
+ * 이 스탬핑되고, 삭제 시 tombstones에 기록되어 다른 기기로 전파됩니다.
  * ═══════════════════════════════════════════════ */
 const DB = (() => {
   const NAME = 'vehicle-log';
-  const VERSION = 2; // v2: expenses 저장소 추가
+  const VERSION = 3; // v2: expenses / v3: tombstones + 동기화 메타
+  const SYNCED = ['trips', 'vehicles', 'drivers', 'places', 'expenses'];
   let db = null;
+
+  function uuid() {
+    return crypto.randomUUID
+      ? crypto.randomUUID()
+      : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+          const r = Math.random() * 16 | 0;
+          return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+        });
+  }
+
+  /** 동기화 대상 레코드에 uid/updatedAt 스탬핑 */
+  function stamp(store, obj) {
+    if (SYNCED.includes(store)) {
+      if (!obj.uid) obj.uid = uuid();
+      obj.updatedAt = new Date().toISOString();
+    }
+    return obj;
+  }
 
   function open() {
     return new Promise((resolve, reject) => {
@@ -31,6 +56,8 @@ const DB = (() => {
           x.createIndex('date', 'date');
           x.createIndex('vehicleId', 'vehicleId');
         }
+        if (!d.objectStoreNames.contains('tombstones'))
+          d.createObjectStore('tombstones', { keyPath: 'uid' });
       };
       req.onsuccess = () => { db = req.result; resolve(db); };
       req.onerror = () => reject(req.error);
@@ -49,11 +76,29 @@ const DB = (() => {
   }
 
   const api = {
-    add: (store, obj) => tx(store, 'readwrite', s => s.add(obj)),
-    put: (store, obj) => tx(store, 'readwrite', s => s.put(obj)),
-    del: (store, id) => tx(store, 'readwrite', s => s.delete(id)),
+    uuid,
+    SYNCED,
+
+    add: (store, obj) => tx(store, 'readwrite', s => s.add(stamp(store, obj))),
+    put: (store, obj) => tx(store, 'readwrite', s => s.put(stamp(store, obj))),
+
+    /** 삭제 — 동기화 대상이면 tombstone을 남겨 다른 기기에 삭제를 전파 */
+    del: async (store, id) => {
+      if (SYNCED.includes(store)) {
+        const rec = await api.get(store, id);
+        if (rec && rec.uid) {
+          await api.putRaw('tombstones', { uid: rec.uid, store, deletedAt: new Date().toISOString() });
+        }
+      }
+      return tx(store, 'readwrite', s => s.delete(id));
+    },
+
     get: (store, id) => tx(store, 'readonly', s => s.get(id)),
     all: (store) => tx(store, 'readonly', s => s.getAll()),
+
+    /* ── 동기화 병합 전용(스탬핑/툼스톤 없이 원본 그대로) ── */
+    putRaw: (store, obj) => tx(store, 'readwrite', s => s.put(obj)),
+    delRaw: (store, id) => tx(store, 'readwrite', s => s.delete(id)),
 
     /** date가 'YYYY-MM-DD' 형식인 trips를 [from, to] 범위로 조회 */
     tripsBetween: (from, to) =>
@@ -78,13 +123,14 @@ const DB = (() => {
       drivers: await api.all('drivers'),
       places: await api.all('places'),
       expenses: await api.all('expenses'),
+      tombstones: await api.all('tombstones'),
       settings: await api.all('settings'),
     }),
 
     /** 백업 JSON 복원 (기존 데이터 위에 병합, id 충돌 시 덮어씀) */
     importAll: async (data) => {
-      for (const store of ['trips', 'vehicles', 'drivers', 'places', 'expenses', 'settings']) {
-        for (const row of (data[store] || [])) await api.put(store, row);
+      for (const store of ['trips', 'vehicles', 'drivers', 'places', 'expenses', 'tombstones', 'settings']) {
+        for (const row of (data[store] || [])) await api.putRaw(store, row);
       }
     },
   };
